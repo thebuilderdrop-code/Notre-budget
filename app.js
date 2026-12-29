@@ -56,6 +56,25 @@ function txRow(t){
   const c=catOf(t), out=t.type==='expense', neg=t.type==='saving'&&t.amount<0;
   return `<button class="row" data-a="edit" data-id="${esc(t.id)}"><span class="em">${esc(c.icon)}</span><span class="grow"><b>${esc(t.note||c.name)}</b><small>${badge(t.who)}${t.note?' '+esc(c.name):''}${t.photos?.length?` · 📎 ${t.photos.length}`:''}</small></span><span class="num">${out?'−':neg?'retrait ':''}${amt(Math.abs(t.amount))}</span></button>`;
 }
+// Total payé par chacun : ses charges fixes d'un côté, ses dépenses courantes de l'autre. Aucun calcul de dette.
+function parPersonne(d){
+  if(!d.spent&&!d.pendOut) return '';
+  const due={}, fix={};
+  for(const c of d.pending) due[c.who]=(due[c.who]||0)+c.amount;
+  for(const t of d.txs) if(t.type==='expense'&&t.id.startsWith('r_')) fix[t.who]=(fix[t.who]||0)+t.amount;
+  const l=['p1','p2','c'].filter(p=>p!=='c'||d.byWho.c||due.c), max=Math.max(1,...l.map(p=>d.byWho[p]||0));
+  return `<section><h2>Payé par chacun</h2><div class="card list">${l.map(p=>{const v=d.byWho[p]||0,x=fix[p]||0;return `<button class="row" data-a="whopaid" data-id="${p}"><span class="grow"><span class="lr">${badge(p)}<span class="num">${amt(v)}</span></span>${bar(v/max)}<small>Charges fixes ${amt(x)} · Courses et autres ${amt(v-x)}</small>${due[p]?`<small>Encore ${amt(due[p])} de charges fixes à payer</small>`:''}</span><span class="chev">›</span></button>`;}).join('')}</div></section>`;
+}
+// Dépenses courantes notées au moins deux fois en 90 jours, les plus fréquentes d'abord. Le montant n'est repris que s'il est toujours le même.
+function habits(){
+  const m=new Map(), ok=new Set(cats().map(c=>c.id));
+  for(const t of S().tx.values()){
+    if(t.type!=='expense'||t.skipped||t.planId||t.id.startsWith('r_')||!ok.has(t.cat)||L.daysBetween(t.date,today())>90) continue;
+    const k=t.cat+'|'+(t.note||'').trim().toLowerCase(), h=m.get(k)||{cat:t.cat,note:t.note||'',n:0,amount:t.amount};
+    h.n++; if(h.amount!==t.amount) h.amount=0; m.set(k,h);
+  }
+  return [...m.values()].filter(h=>h.n>1).sort((a,b)=>b.n-a.n).slice(0,5);
+}
 function accueil(){
   const d=L.monthData(S(),M,today()), caps=L.capStatus(S(),d), alerts=caps.filter(c=>c.level!=='ok').sort((a,b)=>b.pct-a.pct), cmp=L.compareCats(S(),M,today());
   const empty=!S().tx.size&&!S().charges.size, sg=L.suggestCaps(S(),today());
@@ -77,6 +96,7 @@ function accueil(){
    ${sg.months>=2&&!S().caps.size&&d.cur?'<button class="alert near" data-go="plafonds"><span class="em">🚦</span><span><b>Vos plafonds sont prêts à être fixés</b><small>Voir les montants proposés</small></span></button>':''}
    ${d.cur?planCard()+L.plans(S(),today()).filter(p=>p.inMonths<=1).map(p=>`<button class="alert ${p.rest?'near':'fine'}" data-a="plan" data-id="${esc(p.id)}"><span class="em">${esc(p.icon)}</span><span><b>${esc(p.name)} : ${amt(p.target)} ${p.inMonths<0?'à payer':p.inMonths?'le mois prochain':'ce mois-ci'}</b><small>${p.rest?`${amt(p.balance)} de côté, il manque ${amt(p.rest)}`:'La somme est prête'}</small></span></button>`).join(''):''}
    ${d.cur&&steps.some(s=>!s[3])?`<section><h2>Pour bien démarrer</h2><div class="card list">${steps.map(s=>`<button class="row" data-a="${s[2]}"><span class="check ${s[3]?'on':''}">${s[3]?'✓':''}</span><span class="grow"><b>${s[0]}</b><small>${s[1]}</small></span><span class="chev">›</span></button>`).join('')}</div></section>`:''}
+   ${parPersonne(d)}
    ${nb?`<section><h2>Charges fixes : ${paid.length} sur ${nb} payée${paid.length>1?'s':''} <button data-go="charges">Gérer</button></h2><div class="card list">${d.pending.map(c=>`<div class="row"><span class="em">${esc(catOf(c).icon)}</span><button class="grow plain" data-a="rec" data-id="${esc(c.id)}"><b>${esc(c.note||catOf(c).name)}</b><small class="${c.due<today()&&d.cur?'late':''}">${amt(c.amount)} · prévu le ${L.toDate(c.due).toLocaleDateString('fr-FR',{day:'numeric',month:'short'})}</small></button><button class="mini" data-a="confirm" data-id="${esc(c.id)}">Payé</button></div>`).join('')}${paid.map(({t})=>`<button class="row paid" data-a="edit" data-id="${esc(t.id)}"><span class="check on">✓</span><span class="grow"><b>${esc(t.note||catOf(t).name)}</b><small>${badge(t.who)}${t.photos?.length?` · 📎 ${t.photos.length}`:''}</small></span><span class="num">${amt(t.amount)}</span></button>`).join('')}</div></section>`:''}
    ${catRows.length?`<section><h2>Où va l’argent <button data-go="plafonds">Plafonds</button></h2><div class="card">${catRows.map(([id,v])=>{const c=cat(id),k=caps.find(x=>x.cat===id);return `<button class="catline" data-a="cat" data-id="${esc(id)}"><span class="em">${esc(c.icon)}</span><span class="grow"><span class="lr"><b>${esc(c.name)}</b><span class="num">${amt(v)}${k?`<small> / ${amt(k.cap)}</small>`:''}</span></span>${bar(k?k.pct:v/max,k?k.level:'')}</span></button>`;}).join('')}</div></section>`:''}
    ${d.txs.length?`<section><h2>Dernières opérations <button data-go="historique">Tout voir</button></h2><div class="card list">${sortTx(d.txs).slice(0,5).map(txRow).join('')}</div></section>`:empty?'':`<p class="empty">Aucune opération en ${L.monthName(M).toLowerCase()}. Touchez + pour en ajouter une.</p>`}`;
@@ -115,7 +135,7 @@ function bilan(){
   const d=ms.find(x=>x.M===M), cmp=L.compareCats(S(),M,today());
   return top('Bilan')+monthBar()+(S().tx.size?`<section><h2>Dépenses</h2><div class="card pad"><div class="legend"><b>${amt(d.spent)}</b> en ${L.monthName(M).toLowerCase()}</div>${chart(ms,[{k:'spent',c:'out'}],'Dépenses sur six mois')}<p class="note">Touchez un mois pour voir ses chiffres.</p></div></section>
   <section><h2>Argent mis de côté</h2><div class="card pad"><div class="legend"><b>${amt(d.saved)}</b> en ${L.monthName(M).toLowerCase()}</div>${chart(ms,[{k:'saved',c:'in'}],'Épargne sur six mois')}</div></section>
-  ${d.spent?`<section><h2>Qui a payé</h2><div class="card list">${['p1','p2','c'].filter(p=>p!=='c'||d.byWho.c).map(p=>`<button class="row" data-a="whopaid" data-id="${p}"><span class="grow"><span class="lr">${badge(p)}<span class="num">${amt(d.byWho[p]||0)}</span></span>${bar((d.byWho[p]||0)/d.spent)}</span><span class="chev">›</span></button>`).join('')}</div></section>`:''}
+  ${parPersonne(d)}
   <section><h2>Par rapport au mois précédent</h2><div class="card list">${cmp.hasPrev?cmp.rows.map(r=>`<div class="row"><span class="em">${esc(cat(r.cat).icon)}</span><span class="grow"><b>${esc(cat(r.cat).name)}</b><small>${amt(r.before)} → ${amt(r.now)}</small></span><span class="num ${r.diff>0?'up':r.diff<0?'down':''}">${r.diff?(r.diff>0?'▲ ':'▼ ')+esc(fmt(r.diff,1)):'='}</span></div>`).join(''):'<p class="note padded">La comparaison apparaîtra dès qu’il y aura des dépenses sur le mois précédent.</p>'}</div>${cmp.partial&&cmp.hasPrev?'<p class="note">Mois en cours : comparé au mois précédent arrêté au même jour.</p>':''}</section>
   <section><h2>Mois par mois</h2><div class="card scroll"><table><thead><tr><th>Mois</th><th>Dépenses</th><th>Épargne</th></tr></thead><tbody>${[...ms].reverse().map(m=>`<tr><th>${L.monthName(m.M,1)}</th><td>${amt(m.spent)}</td><td>${amt(m.saved)}</td></tr>`).join('')}</tbody></table></div></section>`:'<p class="empty">Votre bilan se construira au fil des opérations.</p>');
 }
@@ -128,7 +148,7 @@ function plafonds(){
 }
 function charges(){
   const x=[...S().charges.values()].sort((a,b)=>a.day-b.day);
-  return top('Charges fixes','reglages')+ `<section><h2>Chaque mois <button data-a="new-out">Ajouter</button></h2><div class="card list">${x.map(c=>`<button class="row" data-a="rec" data-id="${esc(c.id)}"><span class="em">${esc(catOf(c).icon)}</span><span class="grow"><b>${esc(c.note||catOf(c).name)}</b><small>Le ${c.day} du mois · ${esc(who(c.who))}${S().tx.get(L.recId(c.id,M))?.skipped?` · ignorée en ${L.monthName(M).toLowerCase()}`:''}</small></span><span class="num">${amt(c.amount)}</span></button>`).join('')||'<p class="note padded">Rien pour le moment.</p>'}</div>${x.length?`<p class="note">Total : ${amt(x.reduce((s,c)=>s+c.amount,0))} par mois</p>`:''}</section>`;
+  return top('Charges fixes','reglages')+ `<section><h2>Chaque mois <button data-a="new-out">Ajouter</button></h2><div class="card list">${x.map(c=>`<button class="row" data-a="rec" data-id="${esc(c.id)}"><span class="em">${esc(catOf(c).icon)}</span><span class="grow"><b>${esc(c.note||catOf(c).name)}</b><small>Le ${c.day} du mois · ${esc(who(c.who))}${S().tx.get(L.recId(c.id,M))?.skipped?` · ignorée en ${L.monthName(M).toLowerCase()}`:''}</small></span><span class="num">${amt(c.amount)}</span></button>`).join('')||'<p class="note padded">Rien pour le moment.</p>'}</div>${x.length?`<p class="note">Total : ${amt(x.reduce((s,c)=>s+c.amount,0))} par mois${['p1','p2','c'].map(p=>[p,x.filter(c=>c.who===p).reduce((s,c)=>s+c.amount,0)]).filter(y=>y[1]).map(y=>` · ${esc(who(y[0]))} ${amt(y[1])}`).join('')}</p>`:''}</section>`;
 }
 function reglages(){
   const s=S().settings;
@@ -199,8 +219,10 @@ function onDelete(f,fn){const b=$('[data-a=del]',f);if(b)b.onclick=async e=>{e.s
 
 function txSheet(t,preset={}){
   const isNew=!t, base=t||{type:'expense',who:me,date:M===curMonth()?today():L.monthStart(M,start()),...preset};
+  const hab=isNew&&!base.planId?habits():[];
   let dupOk=false, type=base.type, sign=base.type==='saving'&&base.amount<0||base.out?-1:1, photos=(base.photos||[]).map(id=>({id})), busy=0;
   const f=open(`<h2>${isNew?'Ajouter':'Modifier'}</h2>${isNew?`<div class="seg tabs">${[['expense','Dépense'],['saving','Épargne']].map(x=>`<button type="button" data-t="${x[0]}">${x[1]}</button>`).join('')}</div>`:''}
+   ${hab.length?`<div class="chips" id="hab" role="group" aria-label="Dépenses habituelles">${hab.map((h,i)=>`<button type="button" data-h="${i}" style="border:1.5px solid currentColor">${esc(cat(h.cat).icon)} ${esc(h.note||cat(h.cat).name)}${h.amount?` · ${amt(h.amount)}`:''}</button>`).join('')}</div>`:''}
    ${money('amount','Montant',Math.abs(base.amount||0),1)}<div id="dyn"></div>
    ${whoPick(base.who)}<label><span>Date</span><input type="date" name="date" value="${base.date}" required></label>
    <div id="ph"><span class="lab">Justificatif</span><div class="photos"></div><p class="note" id="scan" aria-live="polite"></p><div class="two"><button type="button" class="btn soft" data-cam>📷 Prendre une photo</button><button type="button" class="btn soft" data-gal>Choisir une image</button></div>
@@ -246,7 +268,16 @@ function txSheet(t,preset={}){
       :catPick(cats(base.cat),base.cat);
     $$('[name=sign]',f).forEach(r=>r.onchange=()=>sign=Number(r.value));
     if($('#rep',f)) $('#rep',f).hidden=type==='saving';
+    if($('#hab',f)) $('#hab',f).hidden=type==='saving';
   };
+  $$('[data-h]',f).forEach(b=>b.onclick=()=>{
+    const h=hab[Number(b.dataset.h)]; $$('[data-h]',f).forEach(x=>x.setAttribute('aria-pressed',x===b));
+    $(`[name=cat][value="${CSS.escape(h.cat)}"]`,f).checked=true; f.note.value=h.note;
+    if(h.amount){f.amount.value=String(h.amount/100).replace('.',',');f.amount.dataset.h=1;}
+    else{if(f.amount.dataset.h) f.amount.value=''; f.amount.dataset.h='';}
+    if(!f.amount.value) f.amount.focus();
+  });
+  f.amount.oninput=()=>f.amount.dataset.h='';
   $$('[data-t]',f).forEach(b=>b.onclick=()=>{type=b.dataset.t;dyn();});
   const drawPhotos=()=>{$('.photos',f).innerHTML=photos.map((p,i)=>`<span class="ph"><button type="button" data-see="${i}" aria-label="Voir le justificatif ${i+1}">${p.data?`<img src="${esc(p.data)}" alt="">`:'📎'}</button><button type="button" class="x" data-rm="${i}" aria-label="Retirer le justificatif ${i+1}">✕</button></span>`).join('')+(busy?'<span class="ph wait">…</span>':'');
     $$('[data-rm]',f).forEach(b=>b.onclick=()=>{photos.splice(Number(b.dataset.rm),1);drawPhotos();});
