@@ -68,3 +68,8 @@ fieldset{border:0;margin:0;padding:0;min-width:0}.seg{display:flex;flex-wrap:wra
 .paid b{color:var(--mut)}.paid .check{margin:0 5px}
 .who.c{background:#7a7fd63d}.plancard{margin:8px 0}.alert.fine{background:var(--soft)}.info+.info{margin-top:0}
 #scan:empty{display:none}#scan{padding:0 0 10px}
+.mini.sv{background:none;color:var(--ink);box-shadow:inset 0 0 0 2px var(--in)}.done b{color:var(--in)}
+.of{font-size:.92rem;color:var(--mut)}.of .who{font-size:.9rem}.det{display:grid;gap:14px}details summary{min-height:44px;display:flex;align-items:center;color:var(--in);font-weight:600;cursor:pointer}
+.more{display:flex;align-items:center;gap:12px;width:100%;min-height:50px}.more small{display:block}.lnk{color:var(--in);font-weight:600}
+.allcats span{cursor:pointer}.lock{background:#D9692B2e;border-radius:16px;padding:14px}.lock p{margin-top:4px;font-size:.92rem}
+.lite{border:1px solid var(--line);border-radius:16px;overflow:hidden}.row.flat{padding:0}#sheet .big{margin:0}

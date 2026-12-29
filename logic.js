@@ -42,6 +42,13 @@ export const recId=(id,M)=>`r_${id}_${M}`;
 
 const sum=(l,f)=>l.reduce((a,x)=>a+f(x),0);
 const net=t=>t.amount-(t.covered||0);
+// Une charge pour un mois donné, ou null si elle n'a pas commencé ou est terminée. Paiement en n fois : le dernier versement absorbe l'arrondi.
+export function chargeAt(c,M){
+  if(c.from>M) return null;
+  if(!c.n) return c;
+  const no=monthsBetween(c.from,M)+1, per=Math.round(c.total/c.n);
+  return no>c.n?null:{...c,no,amount:no===c.n?c.total-per*(c.n-1):per};
+}
 export function monthData(st,M,today){
   const start=st.settings.start||1;
   const txs=[...st.tx.values()].filter(t=>!t.skipped&&monthOf(t.date,start)===M);
@@ -51,9 +58,9 @@ export function monthData(st,M,today){
   // net : dépenses moins la part payée avec l'argent mis de côté exprès (dépenses prévues). C'est elle qui compte pour le budget et les plafonds.
   const byCat={}, netCat={}; for(const t of of('expense')){byCat[t.cat]=(byCat[t.cat]||0)+t.amount;netCat[t.cat]=(netCat[t.cat]||0)+net(t);}
   const netSpent=sum(of('expense'),net);
-  const pending=[...st.charges.values()].filter(c=>c.from<=M&&!st.tx.has(recId(c.id,M)))
+  const pending=[...st.charges.values()].filter(c=>!st.tx.has(recId(c.id,M))).map(c=>chargeAt(c,M)).filter(Boolean)
     .map(c=>({...c,due:dueDate(c.day,M,start)})).sort((a,b)=>a.due<b.due?-1:1);
-  const pendOut=sum(pending,c=>c.amount), goal=st.settings.goal||0, budget=st.settings.budget||0;
+  const pendOut=sum(pending.filter(c=>c.type==='expense'),c=>c.amount), goal=st.settings.goal||0, budget=st.settings.budget||0;
   const left=budget-netSpent-pendOut; // les charges fixes pas encore payées sont déjà réservées
   const byWho={}; for(const t of of('expense')) byWho[t.who]=(byWho[t.who]||0)+t.amount;
   const cur=monthOf(today,start)===M;
@@ -96,15 +103,19 @@ export function goalEta(st,goal,balance,today){
   const n=Math.ceil((goal.target-balance)/rate);
   return n>240?null:addMonth(cur,n);
 }
-const monthsBetween=(a,b)=>{const[x,y]=a.split('-').map(Number),[u,v]=b.split('-').map(Number);return (u-x)*12+v-y;};
+export const monthsBetween=(a,b)=>{const[x,y]=a.split('-').map(Number),[u,v]=b.split('-').map(Number);return (u-x)*12+v-y;};
+// Montant conseillé par mois, arrondi aux 10 DH supérieurs.
+export const advice=(rest,n)=>Math.ceil(rest/n/1000)*1000;
 // Dépenses prévues : combien mettre de côté ce mois-ci pour être prêt à l'échéance.
 export function plans(st,today){
   const start=st.settings.start||1, cur=monthOf(today,start), sv=savings(st);
   return [...st.goals.values()].filter(g=>g.due&&!g.done).map(g=>{
     const balance=sv.goals[g.id], put=sum([...st.tx.values()].filter(t=>t.goalId===g.id&&t.type==='saving'&&monthOf(t.date,start)===cur),t=>t.amount);
+    const auto=sum([...st.charges.values()].filter(c=>c.type==='saving'&&c.goalId===g.id&&c.from<=cur&&!st.tx.has(recId(c.id,cur))),c=>c.amount); // virement mensuel déjà prévu : ne pas le demander deux fois
     const n=Math.max(1,monthsBetween(cur,g.due)), rest=Math.max(0,g.target-balance), before=Math.max(0,g.target-(balance-put));
     const perMonth=g.paidIn===cur?0:Math.min(before,Math.ceil(before/n/1000)*1000);
-    return {...g,balance,rest,perMonth,todo:Math.min(rest,Math.max(0,perMonth-put)),inMonths:monthsBetween(cur,g.due)};
+    const left=monthsBetween(cur,g.due);
+    return {...g,balance,rest,perMonth,put,next:left>1?advice(rest,left-1):0,todo:Math.min(rest,Math.max(0,perMonth-put-auto)),inMonths:monthsBetween(cur,g.due)};
   }).sort((a,b)=>a.due<b.due?-1:1);
 }
 // Le même montant, dans la même catégorie, à un jour près : probablement noté deux fois.
@@ -123,7 +134,7 @@ const okId=x=>typeof x==='string'&&/^[\w-]{1,100}$/.test(x), int=x=>Number.isSaf
 export function validDoc(c,d){
   if(!d||typeof d!=='object'||!okId(d.id)) return false;
   if(c==='tx') return ['expense','saving'].includes(d.type)&&int(d.amount)&&day(d.date)&&(d.photos||[]).every(okId);
-  if(c==='charges') return d.type==='expense'&&int(d.amount)&&int(d.day)&&d.day>0&&d.day<32&&mon(d.from);
+  if(c==='charges') return ['expense','saving'].includes(d.type)&&int(d.amount)&&(!d.n||int(d.n)&&d.n>1&&d.n<=60&&int(d.total)&&d.total>0)&&int(d.day)&&d.day>0&&d.day<32&&mon(d.from);
   if(c==='goals') return int(d.target)&&int(d.start||0)&&typeof d.name==='string'&&(!d.due||mon(d.due));
   if(c==='caps') return int(d.amount)&&d.amount>0;
   if(c==='cats') return typeof d.name==='string';
